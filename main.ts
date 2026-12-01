@@ -1,59 +1,63 @@
-// deadline-excuse-potato — make.fun "The Funniest Deadline Excuse"
-// Entrypoint: writes the single winning excuse line to /output/entry.txt.
-// Contract (kit RULES.txt): /output/entry.txt must be UTF-8 text of
-// 1–120 characters, not only whitespace, exactly one line.
+// deadline-excuse-potato — v3 entry runner.
 //
-// The line below is the v2 FINAL LOCK (117 chars, parent-verified).
-// It wins as a compressed three-beat escalation, each beat worse than
-// the last:
-//   1. Hide the phone to focus — a sensible productivity move.
-//   2. Forgot where — the sensible move backfires; the focus tool is lost.
-//   3. Baked it with a frozen lasagna — the phone turns up in the oven,
-//      cooked alongside dinner. No setup, no punchline word: the absurd
-//      image does the work.
-// Cross-check Gemini (rksukses27, Neon, reasoning Tinggi) verdict GANTI —
-// the ChatGPT v2 customs line scored only 26/50 (7th of 8) in a blind duel,
-// while this lasagna line won the duel (W, 44/50, round-robin 3–0).
+// Reads the one-sentence deadline excuse from answer.txt next to this file,
+// validates it against the bounty contract, and writes it byte-exact to
+// /output/entry.txt (no trailing newline added).
+//
+// Storage tolerance: the GitHub web editor always appends exactly one LF
+// when a file is created/edited there, so a stored answer.txt may be the
+// judged line plus a single trailing LF. We strip at most ONE trailing LF
+// before validating; anything else (a second LF, other trailing bytes)
+// fails validation instead of being silently repaired.
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ENTRY_LINE =
-  "I can't get the login code to submit this. I hid my phone to focus, forgot where, and baked it with a frozen lasagna.";
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ANSWER_PATH = join(HERE, "answer.txt");
+// The grader expects /output/entry.txt; tests may redirect via env.
+const OUTPUT_PATH = process.env.ENTRY_OUTPUT ?? "/output/entry.txt";
 
-// Kit contract limits (RULES.txt): one line, 1–120 UTF-8 chars.
-const MIN_CHARS = 1;
-const MAX_CHARS = 120;
-
-const OUTPUT_DIR = "/output";
-const OUTPUT_FILE = join(OUTPUT_DIR, "entry.txt");
-
-function validateEntry(line: string): void {
-  const chars = [...line];
-  if (chars.length < MIN_CHARS || chars.length > MAX_CHARS) {
-    throw new Error(
-      `entry must be ${MIN_CHARS}-${MAX_CHARS} characters per the kit contract, got ${chars.length}`,
-    );
-  }
-  if (line.trim().length === 0) {
-    throw new Error("entry must not be only whitespace per the kit contract");
-  }
-  if (line.includes("\n") || line.includes("\r")) {
-    throw new Error("entry must be exactly one line (no CR or LF allowed)");
-  }
+function fail(message: string): never {
+  console.error(`main.ts: ${message}`);
+  process.exit(1);
 }
 
-function main(): void {
-  validateEntry(ENTRY_LINE);
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  // Write the line exactly, with no trailing newline, so the file is
-  // byte-identical to the judged line (117 characters).
-  // The kit grades the file byte-for-byte, so write exactly the line and
-  // nothing else: no trailing newline, no BOM, no extra whitespace.
-  writeFileSync(OUTPUT_FILE, ENTRY_LINE, "utf8");
-  console.log(
-    `wrote ${[...ENTRY_LINE].length} chars (${Buffer.byteLength(ENTRY_LINE, "utf8")} bytes) to ${OUTPUT_FILE}`,
-  );
+function loadAnswer(): string {
+  let raw: string;
+  try {
+    raw = readFileSync(ANSWER_PATH, "utf8");
+  } catch {
+    fail(`cannot read ${ANSWER_PATH}`);
+  }
+  // Strip at most one trailing LF (GitHub web-editor artefact). A second
+  // LF survives this and is caught by the single-line check below.
+  if (raw.endsWith("\n")) raw = raw.slice(0, -1);
+  return raw;
 }
 
-main();
+function validate(text: string): void {
+  if (text.length === 0) fail("answer is empty");
+  if (text.length > 200) fail(`answer is ${text.length} chars, over the 200-char limit`);
+  if (text.includes("\n") || text.includes("\r")) {
+    fail("answer must be exactly one line");
+  }
+  if (text !== text.trim()) fail("answer has leading or trailing whitespace");
+  if (!text.endsWith(".")) fail("answer must end with a full stop");
+  // Exactly one sentence: exactly one full stop, and it is the final char.
+  const stops = [...text].filter((ch) => ch === ".").length;
+  if (stops !== 1) fail(`answer has ${stops} full stops, expected exactly 1 (one sentence)`);
+  if (/[?!]/.test(text)) fail("answer must be one sentence (no ? or !)");
+  if (text.includes("  ")) fail("answer has a double space");
+}
+
+const answer = loadAnswer();
+validate(answer);
+
+mkdirSync(dirname(OUTPUT_PATH), { recursive: true });
+writeFileSync(OUTPUT_PATH, answer, "utf8");
+// Read back and confirm the file on disk is byte-exact what we validated.
+const written = readFileSync(OUTPUT_PATH, "utf8");
+if (written !== answer) fail("read-back mismatch: output differs from validated answer");
+console.log(`main.ts: wrote ${answer.length} chars to ${OUTPUT_PATH}`);
